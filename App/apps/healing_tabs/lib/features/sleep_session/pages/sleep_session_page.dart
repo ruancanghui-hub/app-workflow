@@ -8,9 +8,12 @@ import '../../../core/audio/app_audio_coordinator.dart';
 import '../../../core/design/healing_design_system.dart';
 import '../../../core/design/healing_layout.dart';
 import '../../../core/haptics/healing_haptics.dart';
+import '../../../core/widgets/cached_cover_image.dart';
+import '../../../core/widgets/island_press.dart';
 import '../../../domain/models/sleep_session.dart';
 import '../../../domain/models/sound_asset.dart';
 import '../../../domain/repositories/sound_repository.dart';
+import '../../island/island_catalog.dart';
 import '../../navigation/app_navigation.dart';
 import '../../tabs/home/home_scene_catalog.dart';
 import '../sleep_session_controller.dart';
@@ -29,9 +32,8 @@ class SleepSessionPage extends GetView<SleepSessionController> {
     if (soundId == null) return '森林';
     final fromPicker = _soundLabels[soundId];
     if (fromPicker != null) return fromPicker;
-    for (final scene in HomeSceneCatalog.scenes) {
-      if (scene.id == soundId) return scene.title;
-    }
+    final scene = IslandCatalog.byId[soundId];
+    if (scene != null) return scene.title;
     if (Get.isRegistered<AppAudioCoordinator>()) {
       final title = Get.find<AppAudioCoordinator>().nowPlayingTitle.value;
       if (title != null && title.isNotEmpty) return title;
@@ -103,11 +105,11 @@ class _IdleBody extends GetView<SleepSessionController> {
             );
           }),
           const Spacer(),
-          OutlinedButton.icon(
+          FilledButton.icon(
             onPressed: () => openSleepPicker(forCompanion: true),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFFB0A4FF),
-              side: const BorderSide(color: Color(0x66B0A4FF)),
+            style: FilledButton.styleFrom(
+              foregroundColor: const Color(0xffe1e8ff),
+              backgroundColor: const Color(0x216e98de),
               minimumSize: Size.fromHeight(layout.pt(48)),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(99),
@@ -130,7 +132,8 @@ class _IdleBody extends GetView<SleepSessionController> {
               await controller.start();
             },
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF9D91F2),
+              backgroundColor: const Color(0xffe1e8ff),
+              foregroundColor: const Color(0xff162543),
               minimumSize: Size.fromHeight(layout.pt(52)),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(99),
@@ -171,14 +174,17 @@ class _ActiveBodyState extends State<_ActiveBody>
   @override
   void initState() {
     super.initState();
-    _endProgress = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          unawaited(_completeEnd());
-        }
-      });
+    _endProgress =
+        AnimationController(
+          vsync: this,
+          // The hold is a confirmation interval even when animations are off.
+          animationBehavior: AnimationBehavior.preserve,
+          duration: const Duration(milliseconds: 1400),
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.completed) {
+            unawaited(_completeEnd());
+          }
+        });
   }
 
   @override
@@ -211,40 +217,45 @@ class _ActiveBodyState extends State<_ActiveBody>
     await Get.offNamed('/sleep/report', arguments: ended);
   }
 
-  Future<void> _openCompanionPlayer() async {
+  Future<void> _openCompanionPlayer({
+    SoundAsset? selected,
+    bool autoPlay = false,
+  }) async {
     if (_finishing) return;
     final soundId =
-        controller.session.value?.soundId ??
-        controller.pendingSoundId.value ??
+        selected?.id ??
+        controller.companionLabel ??
         HomeSceneCatalog.scenes.first.id;
-    await controller.attachCompanion(soundId);
+    if (controller.session.value?.soundId != soundId) {
+      await controller.attachCompanion(soundId);
+    }
+    if (!mounted || _finishing) return;
+    final scene = IslandCatalog.byId[soundId];
     openPlayer(
       soundId,
-      displayTitle: SleepSessionPage.labelForSound(soundId),
-      displaySubtitle: controller.subtitleForSound(soundId),
+      scenario: 'companion',
+      coverImageAsset: scene?.backgroundAsset,
+      displayTitle:
+          scene?.title ??
+          selected?.title ??
+          SleepSessionPage.labelForSound(soundId),
+      displaySubtitle:
+          scene?.copy ??
+          selected?.subtitle ??
+          controller.subtitleForSound(soundId),
+      autoPlay: autoPlay,
     );
   }
 
   Future<void> _toggleCompanionPlayback() async {
-    if (_finishing) return;
-    if (!Get.isRegistered<AppAudioCoordinator>()) return;
+    if (_finishing || !Get.isRegistered<AppAudioCoordinator>()) return;
     final audio = Get.find<AppAudioCoordinator>();
-    final soundId =
-        controller.session.value?.soundId ??
-        controller.pendingSoundId.value ??
-        HomeSceneCatalog.scenes.first.id;
-
-    if (audio.hasPlayerSession) {
+    if (audio.activeContentId.value == controller.companionLabel &&
+        audio.hasPlayerSession) {
       await audio.togglePlayerPlayPause();
       return;
     }
-
-    await controller.attachCompanion(soundId);
-    openPlayer(
-      soundId,
-      displayTitle: SleepSessionPage.labelForSound(soundId),
-      displaySubtitle: controller.subtitleForSound(soundId),
-    );
+    await _openCompanionPlayer(autoPlay: true);
   }
 
   Future<void> _showQuickSoundsSheet() async {
@@ -312,11 +323,9 @@ class _ActiveBodyState extends State<_ActiveBody>
                           borderRadius: BorderRadius.circular(16),
                           onTap: () async {
                             Navigator.of(ctx).pop();
-                            await controller.attachCompanion(sound.id);
-                            openPlayer(
-                              sound.id,
-                              displayTitle: sound.title,
-                              displaySubtitle: sound.subtitle,
+                            await _openCompanionPlayer(
+                              selected: sound,
+                              autoPlay: true,
                             );
                           },
                           child: Padding(
@@ -411,11 +420,7 @@ class _ActiveBodyState extends State<_ActiveBody>
                   final mm = now.minute.toString().padLeft(2, '0');
                   return Column(
                     children: [
-                      _MonitoringTime(
-                        minutes: hh,
-                        seconds: mm,
-                        layout: layout,
-                      ),
+                      _MonitoringTime(minutes: hh, seconds: mm, layout: layout),
                       SizedBox(height: layout.pt(10)),
                       Text(
                         controller.companionCountdownLabel,
@@ -456,31 +461,50 @@ class _ActiveBodyState extends State<_ActiveBody>
                 const Spacer(flex: 3),
                 Listener(
                   onPointerDown: _onHoldStart,
+                  onPointerMove: (event) {
+                    final bounds = Offset.zero & Size.square(layout.pt(108));
+                    if (_holding && !bounds.contains(event.localPosition)) {
+                      _onHoldEnd(event);
+                    }
+                  },
                   onPointerUp: _onHoldEnd,
                   onPointerCancel: _onHoldEnd,
                   child: Semantics(
                     button: true,
                     label: '长按结束今晚放松',
-                    child: Container(
-                      width: layout.pt(108),
-                      height: layout.pt(108),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0x55283367),
-                        border: Border.all(color: const Color(0x40FFFFFF)),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x33000000),
-                            blurRadius: 20,
-                            offset: Offset(0, 6),
+                    onLongPress: _finishing ? null : _completeEnd,
+                    child: AnimatedScale(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 190),
+                      scale:
+                          _holding && !MediaQuery.disableAnimationsOf(context)
+                          ? .94
+                          : 1,
+                      child: Container(
+                        width: layout.pt(108),
+                        height: layout.pt(108),
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0x926676a0), Color(0x7d273a67)],
                           ),
-                        ],
-                      ),
-                      child: Center(
-                        child: HugeIcon(
-                          icon: HugeIcons.strokeRoundedStop,
-                          size: layout.pt(36),
-                          color: Colors.white.withValues(alpha: 0.95),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Color(0x33000000),
+                              blurRadius: 20,
+                              offset: Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: HugeIcon(
+                            icon: HugeIcons.strokeRoundedStop,
+                            size: layout.pt(36),
+                            color: Colors.white.withValues(alpha: 0.95),
+                          ),
                         ),
                       ),
                     ),
@@ -491,11 +515,23 @@ class _ActiveBodyState extends State<_ActiveBody>
                   animation: _endProgress,
                   builder: (context, _) {
                     if (!_holding && !_finishing) {
-                      return SizedBox(height: layout.pt(10));
+                      return ExcludeSemantics(
+                        child: Text(
+                          '长按结束',
+                          style: TextStyle(
+                            fontSize: layout.fontAssist,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      );
                     }
                     return SizedBox(
                       width: layout.pt(120),
-                      height: layout.pt(10),
+                      height:
+                          MediaQuery.textScalerOf(
+                            context,
+                          ).scale(layout.fontAssist) *
+                          1.2,
                       child: Center(
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(99),
@@ -521,7 +557,9 @@ class _ActiveBodyState extends State<_ActiveBody>
                       ? Get.find<AppAudioCoordinator>()
                       : null;
                   final playing = audio?.isPlaying.value ?? false;
-                  final hasSession = audio?.hasPlayerSession ?? false;
+                  final hasSession =
+                      audio?.hasPlayerSession == true &&
+                      audio?.activeContentId.value == soundId;
                   // Touch nowPlaying fields so subtitle refreshes with session.
                   audio?.nowPlayingSubtitle.value;
                   return Row(
@@ -538,13 +576,18 @@ class _ActiveBodyState extends State<_ActiveBody>
                       Expanded(
                         child: _SoundControl(
                           label: soundLabel,
+                          cover:
+                              IslandCatalog.byId[soundId]?.backgroundAsset ??
+                              audio?.nowPlayingCover.value,
                           subtitle: subtitle,
                           layout: layout,
                           playing: hasSession && playing,
-                          onOpenPlayer:
-                              _finishing ? null : _openCompanionPlayer,
-                          onPlayPauseTap:
-                              _finishing ? null : _toggleCompanionPlayback,
+                          onOpenPlayer: _finishing
+                              ? null
+                              : _openCompanionPlayer,
+                          onPlayPauseTap: _finishing
+                              ? null
+                              : _toggleCompanionPlayback,
                         ),
                       ),
                       SizedBox(width: layout.pt(14)),
@@ -596,6 +639,12 @@ class _MonitoringTime extends StatelessWidget {
   }
 }
 
+const _nightGlass = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [Color(0x636979a1), Color(0x522a426d)],
+);
+
 class _MonitoringPill extends StatelessWidget {
   const _MonitoringPill({
     required this.icon,
@@ -612,14 +661,14 @@ class _MonitoringPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final child = Container(
+      constraints: onTap == null ? null : const BoxConstraints(minHeight: 48),
       padding: EdgeInsets.symmetric(
         horizontal: layout.pt(16),
         vertical: layout.pt(10),
       ),
       decoration: BoxDecoration(
-        color: const Color(0x4A8790CE),
+        gradient: _nightGlass,
         borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: const Color(0x33FFFFFF)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -642,11 +691,7 @@ class _MonitoringPill extends StatelessWidget {
       ),
     );
     if (onTap == null) return child;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: child,
-    );
+    return IslandPress(label: '伴睡定时，$label', onTap: onTap, child: child);
   }
 }
 
@@ -668,10 +713,9 @@ class _RoundControl extends StatelessWidget {
     final content = Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        color: const Color(0x45283367),
+      decoration: const BoxDecoration(
+        gradient: _nightGlass,
         shape: BoxShape.circle,
-        border: Border.all(color: const Color(0x30FFFFFF)),
       ),
       child: Center(
         child: HugeIcon(
@@ -681,23 +725,13 @@ class _RoundControl extends StatelessWidget {
         ),
       ),
     );
-    if (onTap == null) {
-      return Semantics(label: semanticLabel, child: content);
-    }
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: content,
-      ),
-    );
+    return IslandPress(label: semanticLabel, onTap: onTap, child: content);
   }
 }
 
 class _SoundControl extends StatelessWidget {
   const _SoundControl({
+    required this.cover,
     required this.label,
     required this.subtitle,
     required this.layout,
@@ -708,6 +742,7 @@ class _SoundControl extends StatelessWidget {
 
   final String label;
   final String subtitle;
+  final String? cover;
   final HealingLayout layout;
   final bool playing;
   final VoidCallback? onOpenPlayer;
@@ -716,28 +751,26 @@ class _SoundControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: layout.pt(58),
+      constraints: BoxConstraints(minHeight: layout.pt(58)),
       padding: EdgeInsets.only(left: layout.pt(10), right: layout.pt(4)),
       decoration: BoxDecoration(
-        color: const Color(0x52353D70),
+        gradient: _nightGlass,
         borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: const Color(0x30FFFFFF)),
       ),
       child: Row(
         children: [
           Expanded(
-            child: Semantics(
-              button: true,
-              label: '打开播放器',
-              child: InkWell(
-                onTap: onOpenPlayer,
-                borderRadius: BorderRadius.circular(99),
+            child: IslandPress(
+              label: '打开播放器，$label，$subtitle',
+              onTap: onOpenPlayer,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
                 child: Row(
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(layout.pt(12)),
-                      child: Image.asset(
-                        'assets/images/home/home_bg/森林溪流.PNG',
+                      child: CachedCoverImage(
+                        asset: cover ?? 'assets/images/home/home_bg/森林溪流.PNG',
                         width: layout.pt(42),
                         height: layout.pt(42),
                         fit: BoxFit.cover,
@@ -746,12 +779,13 @@ class _SoundControl extends StatelessWidget {
                     SizedBox(width: layout.pt(10)),
                     Expanded(
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             label,
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: Colors.white,
@@ -760,11 +794,9 @@ class _SoundControl extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            playing ? '播放中' : '轻点播放',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.55),
+                              color: Colors.white.withValues(alpha: 0.77),
                               fontSize: layout.fontAssist,
                             ),
                           ),
@@ -776,20 +808,20 @@ class _SoundControl extends StatelessWidget {
               ),
             ),
           ),
-          Semantics(
-            button: true,
+          IslandPress(
             label: playing ? '暂停伴睡' : '播放伴睡',
-            child: InkWell(
-              onTap: onPlayPauseTap,
-              customBorder: const CircleBorder(),
-              child: Padding(
-                padding: EdgeInsets.all(layout.pt(10)),
-                child: HugeIcon(
-                  icon: playing
-                      ? HugeIcons.strokeRoundedPause
-                      : HugeIcons.strokeRoundedPlay,
-                  size: layout.pt(22),
-                  color: Colors.white.withValues(alpha: 0.9),
+            onTap: onPlayPauseTap,
+            child: SizedBox.square(
+              dimension: 48,
+              child: AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                child: Icon(
+                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  key: ValueKey(playing),
+                  size: 28,
+                  color: Colors.white,
                 ),
               ),
             ),

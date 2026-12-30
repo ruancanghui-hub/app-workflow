@@ -14,7 +14,7 @@ class SharedPreferencesKeyValueStore implements KeyValueStore {
 
   @override
   Future<void> setString(String key, String value) async {
-    await _prefs.setString(key, value);
+    await _persist(() => _prefs.setString(key, value));
   }
 
   @override
@@ -22,6 +22,17 @@ class SharedPreferencesKeyValueStore implements KeyValueStore {
 
   @override
   Future<void> remove(String key) async {
-    await _prefs.remove(key);
+    await _persist(() => _prefs.remove(key));
+  }
+
+  Future<void> _persist(Future<bool> Function() write) async {
+    try {
+      if (!await write()) throw StateError('本机数据未能保存');
+    } catch (_) {
+      // The plugin updates its in-memory cache *before* the platform write.
+      // A retry must not mistake an uncommitted reward for a saved one.
+      await _prefs.reload();
+      rethrow;
+    }
   }
 }

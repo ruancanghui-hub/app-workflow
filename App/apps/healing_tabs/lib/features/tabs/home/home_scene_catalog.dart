@@ -4,6 +4,9 @@ library;
 import '../../../domain/models/sound_asset.dart';
 import '../../../domain/models/sound_playback_source.dart';
 
+part 'island_editions.dart';
+part 'island_series.dart';
+
 class HomeScene {
   const HomeScene({
     required this.id,
@@ -78,6 +81,8 @@ abstract final class HomeSceneCatalog {
       backgroundAsset: 'assets/images/home/home_bg/雪山静谧.PNG',
       soundAsset: 'assets/sounds/雪山静谧.wav',
     ),
+    ...islandEditions,
+    ...islandSeries,
   ];
 
   /// 声景库展示与收藏用的 [SoundAsset] 视图（与首页场景一一对应）。

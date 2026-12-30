@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
@@ -14,15 +15,25 @@ class HealingAudioHandler extends BaseAudioHandler {
   AppAudioCoordinator? _coord;
   Worker? _playingWorker;
   Worker? _metaWorker;
+  StreamSubscription<Duration>? _clockSub;
   var _notificationPermissionAsked = false;
   String? _cachedCoverKey;
-  Uri? _cachedArtUri;
+  Future<Uri?>? _cachedArt;
+  var _refreshScheduled = false;
+  int _mediaRevision = 0, _stateRevision = 0;
 
   void attach(AppAudioCoordinator coordinator) {
     if (identical(_coord, coordinator)) return;
     _detachWorkers();
     _coord = coordinator;
 
+    _clockSub = coordinator.positionDiscontinuities.listen((position) {
+      if (!identical(_coord, coordinator) ||
+          !coordinator.hasSystemMediaSession) {
+        return;
+      }
+      unawaited(_publishState(discontinuity: position));
+    });
     _playingWorker = ever(coordinator.isPlaying, (_) {
       unawaited(_publishState());
     });
@@ -35,7 +46,13 @@ class HealingAudioHandler extends BaseAudioHandler {
         coordinator.nowPlayingCover,
       ],
       (_) {
-        unawaited(_publishMediaAndState());
+        // Owner, ID and metadata are written together. Publish one snapshot.
+        if (_refreshScheduled) return;
+        _refreshScheduled = true;
+        scheduleMicrotask(() {
+          _refreshScheduled = false;
+          unawaited(_publishMediaAndState());
+        });
       },
     );
 
@@ -43,6 +60,8 @@ class HealingAudioHandler extends BaseAudioHandler {
   }
 
   void _detachWorkers() {
+    unawaited(_clockSub?.cancel());
+    _clockSub = null;
     _playingWorker?.dispose();
     _metaWorker?.dispose();
     _playingWorker = null;
@@ -59,29 +78,38 @@ class HealingAudioHandler extends BaseAudioHandler {
     await Permission.notification.request();
   }
 
-  Future<Uri?> _resolveArtUri(String? cover) async {
-    if (cover == null || cover.isEmpty) return null;
+  @protected
+  Future<Uri?> resolveArtUri(String cover) async {
     if (cover.startsWith('http://') || cover.startsWith('https://')) {
       return Uri.tryParse(cover);
     }
     if (cover.startsWith('file://')) {
       return Uri.tryParse(cover);
     }
-    if (identical(_cachedCoverKey, cover) && _cachedArtUri != null) {
-      return _cachedArtUri;
-    }
+    if (_cachedCoverKey == cover && _cachedArt != null) return _cachedArt;
+    _cachedCoverKey = cover;
+    final request = _cachedArt = _copyArtwork(cover);
+    final result = await request;
+    if (result == null && identical(request, _cachedArt)) _cachedArt = null;
+    return result;
+  }
+
+  Future<Uri?> _copyArtwork(String cover) async {
     try {
       final data = await rootBundle.load(cover);
-      final bytes = data.buffer.asUint8List();
-      final safe = cover.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final bytes = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      // Preserve distinct Chinese file names even when the asset lengths match.
+      final ext =
+          RegExp(r'\.[a-zA-Z0-9]{1,5}$').firstMatch(cover)?.group(0) ?? '';
+      final safe = base64Url.encode(utf8.encode(cover)) + ext;
       final file = File('${Directory.systemTemp.path}/yunyao_media_$safe');
       if (!await file.exists() || await file.length() != bytes.length) {
         await file.writeAsBytes(bytes, flush: true);
       }
-      final uri = Uri.file(file.path);
-      _cachedCoverKey = cover;
-      _cachedArtUri = uri;
-      return uri;
+      return Uri.file(file.path);
     } catch (e, st) {
       debugPrint('[HealingAudio] art resolve failed: $e\n$st');
       return null;
@@ -91,45 +119,68 @@ class HealingAudioHandler extends BaseAudioHandler {
   Future<void> _publishMediaAndState() async {
     final coord = _coord;
     if (coord == null) return;
-
-    if (coord.hasPlayerSession &&
-        (coord.nowPlayingTitle.value?.isNotEmpty ?? false)) {
-      final id = coord.activeContentId.value ?? 'player';
-      final artUri = await _resolveArtUri(coord.nowPlayingCover.value);
-      mediaItem.add(
-        MediaItem(
-          id: id,
-          title: coord.nowPlayingTitle.value!,
-          artist: coord.nowPlayingSubtitle.value,
-          album: '云遥',
-          artUri: artUri,
-          duration: coord.duration,
-        ),
-      );
-    } else if (!coord.hasPlayerSession) {
+    final revision = ++_mediaRevision;
+    final version = coord.sourceVersion;
+    final title = coord.nowPlayingTitle.value;
+    if (!coord.hasSystemMediaSession || title == null || title.isEmpty) {
       mediaItem.add(null);
+      return _publishState();
     }
 
-    await _publishState();
+    final item = MediaItem(
+      id: coord.activeContentId.value!,
+      title: title,
+      artist: coord.nowPlayingSubtitle.value,
+      album: '云遥',
+      duration: coord.duration,
+    );
+    final cover = coord.nowPlayingCover.value;
+    mediaItem.add(item);
+    final state = _publishState();
+    if (cover != null && cover.isNotEmpty) {
+      final art = await resolveArtUri(cover);
+      if (art != null &&
+          revision == _mediaRevision &&
+          identical(coord, _coord) &&
+          coord.sourceVersion == version &&
+          coord.hasSystemMediaSession &&
+          coord.nowPlayingCover.value == cover) {
+        mediaItem.add(item.copyWith(artUri: art));
+      }
+    }
+    await state;
   }
 
-  Future<void> _publishState() async {
+  Future<void> _publishState({Duration? discontinuity}) async {
     final coord = _coord;
-    if (coord == null) {
-      playbackState.add(
-        playbackState.value.copyWith(
-          controls: const [],
-          processingState: AudioProcessingState.idle,
-          playing: false,
-          updatePosition: Duration.zero,
-        ),
-      );
-      return;
+    if (coord == null) return;
+    final revision = ++_stateRevision;
+    final version = coord.sourceVersion;
+    final hasSession = coord.hasSystemMediaSession;
+    var position = Duration.zero;
+    if (hasSession) {
+      try {
+        position = discontinuity ?? await coord.position;
+      } catch (_) {
+        // A decoder may have been torn down while reading its position.
+      }
+      if (revision != _stateRevision ||
+          !identical(coord, _coord) ||
+          coord.sourceVersion != version ||
+          !coord.hasSystemMediaSession) {
+        return;
+      }
     }
-
-    final hasSession = coord.hasPlayerSession;
     final playing = hasSession && coord.isPlaying.value;
-    final position = hasSession ? await coord.position : Duration.zero;
+    // audio_service on iOS skips the native clock update when two consecutive
+    // loops land on the exact same millisecond with no change in speed.
+    if (playing &&
+        discontinuity != null &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        playbackState.value.updatePosition.inMilliseconds ==
+            position.inMilliseconds) {
+      position += const Duration(milliseconds: 1);
+    }
     playbackState.add(
       PlaybackState(
         controls: hasSession
@@ -138,6 +189,13 @@ class HealingAudioHandler extends BaseAudioHandler {
                 MediaControl.stop,
               ]
             : const [],
+        // Keep the headset toggle enabled alongside the individual commands.
+        systemActions: hasSession
+            ? const {MediaAction.playPause, MediaAction.play, MediaAction.pause}
+            : const {},
+        repeatMode: hasSession
+            ? AudioServiceRepeatMode.one
+            : AudioServiceRepeatMode.none,
         androidCompactActionIndices: hasSession ? const [0, 1] : const [],
         processingState: hasSession
             ? AudioProcessingState.ready
@@ -150,18 +208,35 @@ class HealingAudioHandler extends BaseAudioHandler {
   }
 
   @override
+  Future<void> click([MediaButton button = MediaButton.media]) async {
+    if (button != MediaButton.media) return super.click(button);
+    // The published position can still be awaiting the previous decoder.
+    if (_coord?.isPlaying.value == true) {
+      await pause();
+    } else {
+      await play();
+    }
+  }
+
+  @override
   Future<void> play() async {
     final coord = _coord;
-    if (coord == null || !coord.hasPlayerSession) return;
-    await ensureNotificationPermission();
-    await coord.resume();
-    await _publishState();
+    if (coord == null ||
+        !coord.hasSystemMediaSession ||
+        coord.isPlaying.value) {
+      return;
+    }
+    try {
+      await coord.resume();
+    } finally {
+      await _publishState();
+    }
   }
 
   @override
   Future<void> pause() async {
     final coord = _coord;
-    if (coord == null) return;
+    if (coord == null || !coord.hasSystemMediaSession) return;
     await coord.pause();
     await _publishState();
   }
@@ -169,10 +244,12 @@ class HealingAudioHandler extends BaseAudioHandler {
   @override
   Future<void> stop() async {
     final coord = _coord;
-    if (coord == null) return;
-    await coord.stopPlayer();
-    await super.stop();
-    await _publishMediaAndState();
+    if (coord == null || !coord.hasSystemMediaSession) return;
+    await coord.stopSystemMedia();
+    // Publish idle only when another source hasn't already replaced this one.
+    if (identical(coord, _coord) && !coord.hasSystemMediaSession) {
+      await _publishMediaAndState();
+    }
   }
 
   @override

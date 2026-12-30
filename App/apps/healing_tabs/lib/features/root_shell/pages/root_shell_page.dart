@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/assets/healing_assets.dart';
+import '../../island/island_shell.dart';
 import '../../tabs/device/device_tab_page.dart';
 import '../../tabs/home/home_tab_page.dart';
 import '../../tabs/meditation/meditation_tab_page.dart';
@@ -16,6 +17,9 @@ class RootShellPage extends GetView<RootShellController> {
 
   @override
   Widget build(BuildContext context) {
+    if (IslandShell.enabled) {
+      return const IslandShell();
+    }
     return Scaffold(
       backgroundColor: Colors.black,
       body: Obx(() {
@@ -50,21 +54,21 @@ class RootShellPage extends GetView<RootShellController> {
   Widget _tabPage(HealingRootTab tab, HealingRootTab active) {
     return switch (tab) {
       HealingRootTab.home => HomeTabPage(
-          activeTab: active,
-          onTabSelected: controller.requestTab,
-        ),
+        activeTab: active,
+        onTabSelected: controller.requestTab,
+      ),
       HealingRootTab.sleep => SleepTabPage(
-          activeTab: active,
-          onTabSelected: controller.requestTab,
-        ),
+        activeTab: active,
+        onTabSelected: controller.requestTab,
+      ),
       HealingRootTab.meditation => MeditationTabPage(
-          activeTab: active,
-          onTabSelected: controller.requestTab,
-        ),
+        activeTab: active,
+        onTabSelected: controller.requestTab,
+      ),
       HealingRootTab.device => DeviceTabPage(
-          activeTab: active,
-          onTabSelected: controller.requestTab,
-        ),
+        activeTab: active,
+        onTabSelected: controller.requestTab,
+      ),
     };
   }
 }

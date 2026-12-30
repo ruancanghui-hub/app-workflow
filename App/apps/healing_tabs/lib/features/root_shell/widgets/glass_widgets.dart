@@ -2,6 +2,28 @@ import 'package:flutter/material.dart';
 
 import '../../../core/design/healing_design_system.dart';
 
+/// Directional reflections keep the edges soft over the scene.
+abstract final class GlassTint {
+  static const dark = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [
+      Color(0x8C36465C),
+      HealingDesignSystem.glassDarkFill,
+      Color(0x8C222D3E),
+    ],
+  );
+  static const light = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [
+      Color(0xCFFFFFFF),
+      HealingDesignSystem.glassLightFill,
+      Color(0xB2E6EEF9),
+    ],
+  );
+}
+
 class GlassDarkPanel extends StatelessWidget {
   const GlassDarkPanel({
     required this.child,
@@ -20,8 +42,7 @@ class GlassDarkPanel extends StatelessWidget {
         filter: HealingDesignSystem.glassBlur,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: HealingDesignSystem.glassDarkFill,
-            border: Border.all(color: HealingDesignSystem.glassDarkBorder),
+            gradient: GlassTint.dark,
             borderRadius: BorderRadius.circular(borderRadius),
           ),
           child: child,
@@ -49,8 +70,7 @@ class GlassLightPanel extends StatelessWidget {
         filter: HealingDesignSystem.glassBlur,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: HealingDesignSystem.glassLightFill,
-            border: Border.all(color: HealingDesignSystem.glassLightBorder),
+            gradient: GlassTint.light,
             borderRadius: BorderRadius.circular(borderRadius),
           ),
           child: child,
@@ -81,15 +101,8 @@ class GlassCircleButton extends StatelessWidget {
         filter: HealingDesignSystem.glassBlur,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: light
-                ? HealingDesignSystem.glassLightFill
-                : HealingDesignSystem.glassDarkFill,
+            gradient: light ? GlassTint.light : GlassTint.dark,
             shape: BoxShape.circle,
-            border: Border.all(
-              color: light
-                  ? HealingDesignSystem.glassLightBorder
-                  : HealingDesignSystem.glassDarkBorder,
-            ),
           ),
           child: SizedBox(
             width: size,

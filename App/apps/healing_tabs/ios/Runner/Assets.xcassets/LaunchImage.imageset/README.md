@@ -1,5 +1,3 @@
-# Launch Screen Assets
+# 云遥启动图
 
-You can customize the launch screen with your own desired assets by replacing the image files in this directory.
-
-You can also do it by opening your Flutter project's Xcode project with `open ios/Runner.xcworkspace`, selecting `Runner/Assets.xcassets` in the Project Navigator and dropping in the desired images.
+`LaunchImage.png` 复用 `assets/images/launch/backgrounds/launch_moonlit_scene.png`。两端都把图片铺在顶部 82% 的区域。调整启动页时同时更新 LaunchScreen.storyboard 与 Flutter 的 LaunchPage。

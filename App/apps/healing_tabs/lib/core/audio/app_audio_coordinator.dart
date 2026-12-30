@@ -15,10 +15,20 @@ enum AppAudioOwner { none, homeScene, player }
 class AppAudioCoordinator extends GetxService {
   AppAudioCoordinator(this._player) {
     _playingSub = _player.playingStream.listen(_onEnginePlaying);
+    final events = _events;
+    if (events != null) {
+      _interruptionSub = events.interruptions.listen((_) {
+        // Cancels a pending activation or beforeHomeResume, even when the
+        // decoder is still paused and cannot emit another "false" event.
+        ++_transportVersion;
+        unawaited(_syncPlayerHeartRate(playing: false));
+      });
+    }
   }
 
   final SoundAudioPlayer _player;
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<void>? _interruptionSub;
 
   final activeOwner = AppAudioOwner.none.obs;
   final activeContentId = RxnString();
@@ -29,6 +39,12 @@ class AppAudioCoordinator extends GetxService {
 
   /// Engine position for lock-screen / notification progress.
   Stream<Duration> get positionStream => _player.positionStream;
+
+  SoundPlaybackEvents? get _events =>
+      _player is SoundPlaybackEvents ? _player as SoundPlaybackEvents : null;
+
+  Stream<Duration> get positionDiscontinuities =>
+      _events?.positionDiscontinuities ?? const Stream.empty();
 
   Future<Duration> get position => _player.position;
 
@@ -41,6 +57,14 @@ class AppAudioCoordinator extends GetxService {
   bool get hasPlayerSession =>
       activeOwner.value == AppAudioOwner.player &&
       (activeContentId.value?.isNotEmpty ?? false);
+
+  /// A background layer (e.g. a breathing exercise) does not opt in unless
+  /// the caller supplies a title. It remains independent of the mini player.
+  bool get hasSystemMediaSession =>
+      hasPlayerSession ||
+      (activeOwner.value == AppAudioOwner.homeScene &&
+          (activeContentId.value?.isNotEmpty ?? false) &&
+          (nowPlayingTitle.value?.trim().isNotEmpty ?? false));
 
   bool get _shouldRecordMeditationWindow => _playerScenario == 'meditation';
 
@@ -57,18 +81,69 @@ class AppAudioCoordinator extends GetxService {
     // 晚到的 false 会把刚 acquire 的监测关掉。
   }
 
-  Future<void> playHomeScene(String sceneId, String assetPath) async {
-    await _syncPlayerHeartRate(playing: false);
-    _playerScenario = null;
-    await _player.stop();
-    await _player.prepareAsset(assetPath);
-    await _player.play();
-    activeOwner.value = AppAudioOwner.homeScene;
-    activeContentId.value = sceneId;
-    isPlaying.value = true;
-    _clearNowPlayingMeta();
-    _syncHomeSoundEnabled();
+  // A gain envelope belongs to exactly one source, even when another page
+  // replaces it with the same asset ID. Reset it before the next track plays.
+  int _sourceVersion = 0;
+  int get sourceVersion => _sourceVersion;
+  Future<void> setNatureLevels({
+    required double wind,
+    required double rain,
+    required double stream,
+  }) async {
+    final mixer = _player;
+    if (mixer is! NatureMixer) throw UnsupportedError('No nature mixer');
+    await (mixer as NatureMixer).setNatureLevels(
+      wind: wind,
+      rain: rain,
+      stream: stream,
+    );
   }
+
+  /// Reapply scene settings before an in-app or system resume.
+  Future<void> Function()? beforeHomeResume;
+
+  bool get hasSessionGain => _baseline != null;
+  double? _baseline;
+  Future<void>? _gainWrite;
+
+  Future<void> setSessionGain(double gain) async {
+    final player = _player;
+    if (player is! SoundAudioVolume) return;
+    _baseline ??= player.volume;
+    _gainWrite = player.setVolume(_baseline! * gain.clamp(0.0, 1.0));
+    await _gainWrite;
+  }
+
+  Future<void> restoreSessionGain() async {
+    final player = _player;
+    final baseline = _baseline;
+    if (player is! SoundAudioVolume || baseline == null) return;
+    try {
+      await _gainWrite;
+    } catch (_) {
+      // A rejected platform write must not prevent restoring user volume.
+    }
+    _gainWrite = null;
+    _baseline = null;
+    await player.setVolume(baseline);
+  }
+
+  Future<void> playHomeScene(
+    String sceneId,
+    String assetPath, {
+    double? initialGain,
+    String? title,
+    String? subtitle,
+    String? coverImageAsset,
+  }) => _replaceSource(
+    owner: AppAudioOwner.homeScene,
+    id: sceneId,
+    prepare: () => _player.prepareAsset(assetPath),
+    initialGain: initialGain,
+    title: title,
+    subtitle: subtitle,
+    cover: coverImageAsset,
+  );
 
   Future<void> playSoundAsset(
     String soundId,
@@ -77,30 +152,119 @@ class AppAudioCoordinator extends GetxService {
     String? subtitle,
     String? coverImageAsset,
     String scenario = 'sleep',
+  }) => _replaceSource(
+    owner: AppAudioOwner.player,
+    id: soundId,
+    prepare: () => _player.prepare(asset),
+    title: title == null || title.trim().isEmpty ? asset.title : title,
+    subtitle: subtitle ?? asset.subtitle,
+    cover: coverImageAsset,
+    scenario: scenario,
+  );
+
+  Future<void> _replaceSource({
+    required AppAudioOwner owner,
+    required String id,
+    required Future<void> Function() prepare,
+    double? initialGain,
+    String? title,
+    String? subtitle,
+    String? cover,
+    String? scenario,
   }) async {
-    _playerScenario = scenario;
-    // 先挂会话再动引擎，避免 stop/play 的 playing 回调打乱心率占用。
-    activeOwner.value = AppAudioOwner.player;
-    activeContentId.value = soundId;
-    nowPlayingTitle.value = title ?? asset.title;
-    nowPlayingSubtitle.value = subtitle ?? asset.subtitle;
-    nowPlayingCover.value = coverImageAsset;
-    if (Get.isRegistered<HealingAudioHandler>()) {
-      await Get.find<HealingAudioHandler>().ensureNotificationPermission();
+    final version = ++_sourceVersion;
+    final command = ++_transportVersion;
+    final previousWindow = _syncPlayerHeartRate(playing: false);
+    // A lock-screen command during loading must never start the old decoder.
+    _clearSession();
+    try {
+      await Future.wait([previousWindow, _player.stop()]);
+      if (version != _sourceVersion) return;
+      await restoreSessionGain();
+      if (version != _sourceVersion) return;
+      if (owner == AppAudioOwner.player &&
+          Get.isRegistered<HealingAudioHandler>()) {
+        await Get.find<HealingAudioHandler>().ensureNotificationPermission();
+        if (version != _sourceVersion) return;
+      }
+      if (initialGain != null) {
+        await setSessionGain(initialGain);
+        if (version != _sourceVersion) return;
+      }
+      await prepare();
+      if (version != _sourceVersion) return;
+      if (command != _transportVersion) {
+        throw StateError('Playback interrupted');
+      }
+      await _player.play();
+      if (version != _sourceVersion) return;
+      if (command != _transportVersion) {
+        throw StateError('Playback interrupted');
+      }
+    } catch (_) {
+      if (version != _sourceVersion) return;
+      try {
+        await _player.stop();
+      } catch (_) {
+        // Preserve the load error for the caller's retry UI.
+      }
+      if (version != _sourceVersion) return;
+      await restoreSessionGain();
+      rethrow;
     }
-    await _player.stop();
-    await _player.prepare(asset);
-    await _syncPlayerHeartRate(playing: true);
-    await _player.play();
+
+    // The duration and metadata now refer to the same prepared source.
+    if (title != null && title.trim().isNotEmpty) {
+      nowPlayingTitle.value = title.trim();
+      nowPlayingSubtitle.value = subtitle;
+      nowPlayingCover.value = cover;
+    }
+    _playerScenario = scenario;
+    activeContentId.value = id;
+    activeOwner.value = owner;
     isPlaying.value = true;
     _syncHomeSoundEnabled();
+    if (owner == AppAudioOwner.player) {
+      await _syncPlayerHeartRate(playing: true);
+    }
   }
+
+  // A pause may supersede a pending resume without changing the source.
+  int _transportVersion = 0;
 
   /// 从暂停恢复，不重新 prepare（避免重头播放）。
   Future<void> resume() async {
     if (activeOwner.value == AppAudioOwner.none) return;
+    final version = _sourceVersion;
+    final command = ++_transportVersion;
+    final beforeResume = beforeHomeResume;
+    try {
+      if (activeOwner.value == AppAudioOwner.homeScene &&
+          beforeResume != null) {
+        await beforeResume();
+        if (version != _sourceVersion ||
+            command != _transportVersion ||
+            activeOwner.value != AppAudioOwner.homeScene) {
+          return;
+        }
+      }
+      await _player.play();
+    } catch (_) {
+      if (version != _sourceVersion || command != _transportVersion) return;
+      // Some engines emit "playing" before reporting a startup failure.
+      // Keep the prepared track available for a retry.
+      try {
+        await _player.pause();
+      } catch (_) {
+        // The original play failure is the actionable error.
+      }
+      if (version != _sourceVersion || command != _transportVersion) return;
+      isPlaying.value = false;
+      _syncHomeSoundEnabled();
+      rethrow;
+    }
+    if (version != _sourceVersion || command != _transportVersion) return;
     isPlaying.value = true;
-    await _player.play();
     _syncHomeSoundEnabled();
     if (activeOwner.value == AppAudioOwner.player) {
       await _syncPlayerHeartRate(playing: true);
@@ -108,8 +272,12 @@ class AppAudioCoordinator extends GetxService {
   }
 
   Future<void> pause() async {
+    if (activeOwner.value == AppAudioOwner.none) return;
+    final version = _sourceVersion;
+    final command = ++_transportVersion;
     isPlaying.value = false;
     await _player.pause();
+    if (version != _sourceVersion || command != _transportVersion) return;
     _syncHomeSoundEnabled();
     if (activeOwner.value == AppAudioOwner.player) {
       await _syncPlayerHeartRate(playing: false);
@@ -128,29 +296,34 @@ class AppAudioCoordinator extends GetxService {
   /// 停止播放器会话并清除迷你条元数据。
   Future<void> stopPlayer() async {
     if (activeOwner.value != AppAudioOwner.player) return;
-    await _syncPlayerHeartRate(playing: false);
-    await _player.stop();
-    activeOwner.value = AppAudioOwner.none;
-    activeContentId.value = null;
-    isPlaying.value = false;
-    _playerScenario = null;
-    _clearNowPlayingMeta();
-    _syncHomeSoundEnabled();
+    await _stopSession();
+  }
+
+  Future<void> stopSystemMedia() async {
+    if (hasSystemMediaSession) await _stopSession();
+  }
+
+  Future<void> _stopSession() async {
+    final version = ++_sourceVersion;
+    final window = _syncPlayerHeartRate(playing: false);
+    _clearSession();
+    await Future.wait([window, _player.stop()]);
+    if (version != _sourceVersion) return;
+    await restoreSessionGain();
   }
 
   Future<void> releaseOwner(AppAudioOwner owner) async {
-    if (activeOwner.value != owner) return;
-    if (owner == AppAudioOwner.player) {
-      await _syncPlayerHeartRate(playing: false);
-      _playerScenario = null;
+    if (activeOwner.value == owner && owner != AppAudioOwner.none) {
+      await _stopSession();
     }
-    await _player.pause();
+  }
+
+  void _clearSession() {
+    isPlaying.value = false;
     activeOwner.value = AppAudioOwner.none;
     activeContentId.value = null;
-    isPlaying.value = false;
-    if (owner == AppAudioOwner.player) {
-      _clearNowPlayingMeta();
-    }
+    _playerScenario = null;
+    _clearNowPlayingMeta();
     _syncHomeSoundEnabled();
   }
 
@@ -215,6 +388,9 @@ class AppAudioCoordinator extends GetxService {
     unawaited(_syncPlayerHeartRate(playing: false));
     unawaited(_playingSub?.cancel() ?? Future<void>.value());
     _playingSub = null;
+    unawaited(_interruptionSub?.cancel());
+    _interruptionSub = null;
+    beforeHomeResume = null;
     super.onClose();
   }
 }

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../../core/storage/key_value_store.dart';
 import '../../domain/models/sound_asset.dart';
 import '../../domain/repositories/sound_repository.dart';
@@ -7,11 +5,12 @@ import '../../features/tabs/home/home_scene_catalog.dart';
 import 'remote_sound_api.dart';
 import 'sound_catalog_data.dart';
 import 'sound_catalog_sync.dart';
+import 'sound_shelf.dart';
 
 class SoundRepositoryImpl implements SoundRepository {
   SoundRepositoryImpl(this._store, this._remoteSoundApi);
 
-  static const _favoritesKey = 'sound_favorites_v1';
+  late final _shelf = SoundShelf(_store);
 
   final KeyValueStore _store;
   final RemoteSoundApi _remoteSoundApi;
@@ -64,7 +63,7 @@ class SoundRepositoryImpl implements SoundRepository {
 
   @override
   Future<List<SoundAsset>> listFavorites() async {
-    final ids = await _readFavoriteIds();
+    final ids = await _shelf.favorites();
     if (ids.isEmpty) return [];
 
     final favorites = <SoundAsset>[];
@@ -77,25 +76,10 @@ class SoundRepositoryImpl implements SoundRepository {
 
   @override
   Future<void> toggleFavorite(String soundId) async {
-    final ids = await _readFavoriteIds();
-    if (ids.contains(soundId)) {
-      ids.remove(soundId);
-    } else {
-      ids.add(soundId);
-    }
-    await _store.setString(_favoritesKey, jsonEncode(ids.toList()));
+    await _shelf.toggle(soundId);
   }
 
   @override
-  Future<bool> isFavorite(String soundId) async {
-    final ids = await _readFavoriteIds();
-    return ids.contains(soundId);
-  }
-
-  Future<Set<String>> _readFavoriteIds() async {
-    final raw = await _store.getString(_favoritesKey);
-    if (raw == null || raw.isEmpty) return {};
-    final list = (jsonDecode(raw) as List<dynamic>).cast<String>();
-    return list.toSet();
-  }
+  Future<bool> isFavorite(String soundId) async =>
+      (await _shelf.favorites()).contains(soundId);
 }

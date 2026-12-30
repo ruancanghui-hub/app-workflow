@@ -161,8 +161,8 @@ class HomeTabPage extends GetView<HomeSceneController> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           for (
-                            var i = 0;
-                            i < HomeSceneCatalog.scenes.length;
+                            var i = _dotStart(controller.currentIndex.value);
+                            i < _dotStart(controller.currentIndex.value) + 8;
                             i++
                           )
                             Padding(
@@ -261,6 +261,9 @@ class HomeTabPage extends GetView<HomeSceneController> {
         showBreathStartSheet(context);
     }
   }
+
+  int _dotStart(int current) =>
+      (current - 3).clamp(0, HomeSceneCatalog.scenes.length - 8);
 }
 
 class _HomeHeader extends StatelessWidget {

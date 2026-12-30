@@ -6,6 +6,7 @@ import '../../../core/audio/app_audio_coordinator.dart';
 import '../../../core/design/healing_layout.dart';
 import '../../../core/widgets/cached_cover_image.dart';
 import '../../../domain/models/device_content.dart';
+import '../../device/health_access_prompt.dart';
 import '../../device/rest_data_controller.dart';
 import '../../navigation/app_navigation.dart';
 import '../meditation/meditation_content_catalog.dart';
@@ -452,7 +453,7 @@ class _Hero extends StatelessWidget {
                     Text(
                       connected
                           ? snapshot.headline
-                          : '连接 Apple 健康，查看本地休息摘要',
+                          : '查看本地休息摘要',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -467,7 +468,9 @@ class _Hero extends StatelessWidget {
                       Text(
                         noData
                             ? '佩戴 Apple Watch 入睡并开启睡眠追踪后，摘要会出现在这里。'
-                            : '从 Apple 健康读取休息时长与心率，仅供放松参考，非医疗诊断',
+                                '若未授权健康读取，可在系统设置中开启。'
+                            : '此功能需读取 Apple 健康中的休息时长与心率，仅在本机展示，仅供放松参考，非医疗诊断。'
+                                '下一步将由系统询问权限，您可自主选择。',
                         style: TextStyle(
                           color: const Color(0xBFD6DBE8),
                           fontSize: layout.fontIntro,
@@ -489,10 +492,25 @@ class _Hero extends StatelessWidget {
                             ),
                           ),
                           child: Text(
-                            '连接 Apple 健康',
+                            '继续',
                             style: TextStyle(
                               fontSize: layout.fontButton,
                               fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (noData) ...[
+                      SizedBox(height: layout.pt(8)),
+                      Center(
+                        child: TextButton(
+                          onPressed: () => showHealthAccessSettingsPrompt(),
+                          child: Text(
+                            '打开设置',
+                            style: TextStyle(
+                              color: const Color(0x99B2F2BB),
+                              fontSize: layout.fontButton,
                             ),
                           ),
                         ),

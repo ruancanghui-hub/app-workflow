@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/design/healing_layout.dart';
+import '../../device/health_access_prompt.dart';
 import '../../navigation/app_navigation.dart';
 
-/// 引导连接 Apple 健康（报告 / 心率空态用）。
+/// 休息报告 / 心率空态：说明为何需要 HealthKit，主按钮为中性「继续」。
 Future<void> showSleepHealthConnectSheet(BuildContext context) async {
   final layout = HealingLayout.of(context);
   await showModalBottomSheet<void>(
@@ -27,7 +28,7 @@ Future<void> showSleepHealthConnectSheet(BuildContext context) async {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '连接 Apple 健康',
+              '关于休息数据',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: layout.fontModuleTitle,
@@ -36,7 +37,10 @@ Future<void> showSleepHealthConnectSheet(BuildContext context) async {
             ),
             SizedBox(height: layout.pt(10)),
             Text(
-              '授权后，云遥可从 Apple 健康读取休息时长、睡眠阶段与心率，仅在本机展示，仅供放松参考，非医疗用途。',
+              '查看休息摘要与心率参考需要读取 Apple 健康中的休息时长、睡眠阶段与心率；'
+              '数据仅在本机展示，仅供放松参考，非医疗用途。'
+              '下一步将由系统询问权限，您可自主选择。'
+              '若该功能无法使用，可在系统设置中开启健康访问。',
               style: TextStyle(
                 color: const Color(0xB6D1DBED),
                 fontSize: layout.fontAssist,
@@ -58,10 +62,23 @@ Future<void> showSleepHealthConnectSheet(BuildContext context) async {
                 ),
               ),
               child: Text(
-                '连接 Apple 健康',
+                '继续',
                 style: TextStyle(
                   fontSize: layout.fontButton,
                   fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await showHealthAccessSettingsPrompt();
+              },
+              child: Text(
+                '打开设置',
+                style: TextStyle(
+                  color: const Color(0x99B2F2BB),
+                  fontSize: layout.fontButton,
                 ),
               ),
             ),
@@ -70,7 +87,7 @@ Future<void> showSleepHealthConnectSheet(BuildContext context) async {
               child: Text(
                 '稍后再说',
                 style: TextStyle(
-                  color: const Color(0x99B2F2BB),
+                  color: const Color(0x66B2F2BB),
                   fontSize: layout.fontButton,
                 ),
               ),

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
+import '../audio/app_audio_coordinator.dart';
 import 'admob_ids.dart';
 
 /// 开屏广告加载与展示（冷启动 + 回前台）。
@@ -120,10 +121,7 @@ class AppOpenAdManager extends GetxService {
 
     try {
       await ad.show();
-      await done.future.timeout(
-        const Duration(seconds: 60),
-        onTimeout: () {},
-      );
+      await done.future.timeout(const Duration(seconds: 60), onTimeout: () {});
       return true;
     } catch (e, st) {
       debugPrint('[AppOpenAd] show error: $e\n$st');
@@ -145,11 +143,19 @@ class AppOpenAdLifecycleReactor {
   void start() {
     AppStateEventNotifier.startListening();
     _sub?.cancel();
-    _sub = AppStateEventNotifier.appStateStream.listen((state) {
-      if (state == AppState.foreground) {
-        unawaited(_manager.showAdIfAvailable());
-      }
-    });
+    _sub = AppStateEventNotifier.appStateStream.listen(onAppStateChanged);
+  }
+
+  @visibleForTesting
+  void onAppStateChanged(AppState state) {
+    if (state != AppState.foreground) return;
+    // 锁屏暂停、来电中断和呼吸底声仍属当前练习，解锁后保留原界面。
+    if (Get.isRegistered<AppAudioCoordinator>() &&
+        Get.find<AppAudioCoordinator>().activeOwner.value !=
+            AppAudioOwner.none) {
+      return;
+    }
+    unawaited(_manager.showAdIfAvailable());
   }
 
   void dispose() {

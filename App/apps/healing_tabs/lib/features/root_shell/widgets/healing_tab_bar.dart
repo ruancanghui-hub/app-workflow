@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../../../core/assets/healing_assets.dart';
 import '../../../core/design/healing_design_system.dart';
 import '../../../core/design/healing_layout.dart';
+import '../../../core/widgets/island_press.dart';
 import 'animated_tab_layer.dart';
+import 'glass_widgets.dart';
 
 class HealingTabBar extends StatelessWidget {
   const HealingTabBar({
@@ -33,7 +35,9 @@ class HealingTabBar extends StatelessWidget {
     if (layout == HealingTabBarLayout.docked) {
       final metrics = HealingLayout.of(context);
       return AnimatedPositioned(
-        duration: AnimatedTabLayer.duration,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : AnimatedTabLayer.duration,
         curve: AnimatedTabLayer.curve,
         left: metrics.dx(_frame.left),
         top: metrics.tabBarDockedTop(context),
@@ -162,14 +166,7 @@ class HealingTabBarShell extends StatelessWidget {
             filter: HealingDesignSystem.glassBlur,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: isLight
-                    ? HealingDesignSystem.glassLightFill
-                    : HealingDesignSystem.glassDarkFill,
-                border: Border.all(
-                  color: isLight
-                      ? HealingDesignSystem.glassLightBorder
-                      : HealingDesignSystem.glassDarkBorder,
-                ),
+                gradient: isLight ? GlassTint.light : GlassTint.dark,
                 borderRadius: BorderRadius.circular(tabMetrics.radius),
               ),
               child: Padding(
@@ -185,17 +182,20 @@ class HealingTabBarShell extends StatelessWidget {
                       final contentWidth = innerConstraints.maxWidth;
                       final tabWidth =
                           contentWidth / HealingRootTab.ordered.length;
-                      final glowLeft = activeIndex * tabWidth +
+                      final glowLeft =
+                          activeIndex * tabWidth +
                           (tabWidth - tabMetrics.glowSize) / 2;
                       final glowTop =
                           (innerConstraints.maxHeight - tabMetrics.glowSize) /
-                              2;
+                          2;
 
                       return Stack(
                         clipBehavior: Clip.hardEdge,
                         children: [
                           AnimatedPositioned(
-                            duration: AnimatedTabLayer.duration,
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : AnimatedTabLayer.duration,
                             curve: AnimatedTabLayer.curve,
                             left: glowLeft,
                             top: glowTop,
@@ -218,10 +218,13 @@ class HealingTabBarShell extends StatelessWidget {
                                   child: Center(
                                     child: _TabItem(
                                       label: tab.label,
-                                      iconPath:
-                                          HealingAssets.navIcon(screenTab, tab),
+                                      iconPath: HealingAssets.navIcon(
+                                        screenTab,
+                                        tab,
+                                      ),
                                       selected: tab == activeTab,
-                                      iconSize: tabMetrics.iconSize *
+                                      iconSize:
+                                          tabMetrics.iconSize *
                                           HealingAssets.navIconVisualScale(tab),
                                       slotSize: tabMetrics.slotSize,
                                       onTap: () => onTabSelected(tab),
@@ -263,23 +266,19 @@ class _TabItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
+    return IslandPress(
       selected: selected,
       label: '$label，${selected ? '已选中' : '未选中'}',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: SizedBox(
-          width: slotSize,
-          height: slotSize,
-          child: Center(
-            child: Image.asset(
-              iconPath,
-              width: iconSize,
-              height: iconSize,
-              fit: BoxFit.contain,
-            ),
+      onTap: onTap,
+      child: SizedBox(
+        width: double.infinity,
+        height: math.max(48, slotSize),
+        child: Center(
+          child: Image.asset(
+            iconPath,
+            width: iconSize,
+            height: iconSize,
+            fit: BoxFit.contain,
           ),
         ),
       ),

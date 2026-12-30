@@ -8,6 +8,7 @@ import '../../domain/models/sleep_day.dart';
 import '../../domain/repositories/device_repository.dart';
 import '../../domain/repositories/health_data_repository.dart';
 import '../tabs/device/device_content_catalog.dart';
+import 'health_access_prompt.dart';
 
 /// 休息 Tab：健康授权态 + 昨夜摘要 + 心率读数。
 class RestDataController extends GetxController {
@@ -85,16 +86,26 @@ class RestDataController extends GetxController {
       statusMessage.value = '当前平台不支持 Apple 健康';
       return false;
     }
-    statusMessage.value = '正在连接…';
+    // 已请求过时系统弹窗通常不会再出现；引导去设置管理权限。
+    if (await _health.hasRequestedAuthorization()) {
+      statusMessage.value = '';
+      await showHealthAccessSettingsPrompt();
+      await refreshSnapshot();
+      return isConnected;
+    }
+    statusMessage.value = '正在请求权限…';
     try {
-      await _health.requestAuthorization();
+      final granted = await _health.requestAuthorization();
       await _deviceRepository.setHealthAuthorizationRequested(true);
       await refreshSnapshot();
       statusMessage.value = '';
+      if (!granted && !isConnected) {
+        await showHealthAccessSettingsPrompt();
+      }
       return isConnected;
     } catch (e, st) {
       debugPrint('connectAppleHealth failed: $e\n$st');
-      statusMessage.value = '连接失败，请重试';
+      statusMessage.value = '请求失败，请重试';
       return false;
     }
   }

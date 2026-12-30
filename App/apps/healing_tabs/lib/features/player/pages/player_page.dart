@@ -8,6 +8,8 @@ import 'package:hugeicons/hugeicons.dart';
 import '../../../core/audio/app_audio_coordinator.dart';
 import '../../../core/design/healing_layout.dart';
 import '../../../core/widgets/cached_cover_image.dart';
+import '../../../core/widgets/island_press.dart';
+import '../../sleep_session/widgets/sleep_companion_timer_sheet.dart';
 import '../player_controller.dart';
 
 class PlayerPage extends GetView<PlayerController> {
@@ -20,9 +22,6 @@ class PlayerPage extends GetView<PlayerController> {
         final sound = controller.sound.value;
         final status = controller.status.value;
         // 显式订阅：定时、进度、收藏、播控（与迷你条共用 isPlaying）。
-        controller.countdownMinutes.value;
-        controller.elapsedSeconds.value;
-        controller.isFavorite.value;
         Get.find<AppAudioCoordinator>().isPlaying.value;
         if (sound == null && status == PlayerStatus.error) {
           return _ErrorState(
@@ -75,7 +74,7 @@ class _PlayerSurface extends StatelessWidget {
         );
         final topInset = MediaQuery.paddingOf(context).top;
         final bottomInset = MediaQuery.paddingOf(context).bottom;
-        final chromeSize = layout.pt(48);
+        final chromeSize = math.max(48.0, layout.pt(48));
         final chromeIcon = layout.pt(26);
         return Stack(
           fit: StackFit.expand,
@@ -84,7 +83,7 @@ class _PlayerSurface extends StatelessWidget {
               asset: coverImageAsset ?? _defaultScene,
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) =>
-                  CachedCoverImage(asset: _defaultScene),
+                  const CachedCoverImage(asset: _defaultScene),
             ),
             const DecoratedBox(
               decoration: BoxDecoration(
@@ -154,36 +153,48 @@ class _PlayerCard extends StatelessWidget {
   final PlayerController controller;
 
   static const _iconColor = Color(0xFFFDF1DA);
-  static const _favoriteRed = Color(0xFFE53935);
+  static const _favoriteRed = Color(0xffff8f8c);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Obx(() => _buildTransport(context));
+
+  Widget _buildTransport(BuildContext context) {
     final isPlaying = controller.isTransportPlaying;
     final favorited = controller.isFavorite.value;
     final totalSeconds = math.max(controller.sessionTotalSeconds, 1);
-    final progress = controller.sessionProgress;
-    final sideSize = layout.pt(40);
+    final sleep = controller.companion;
+    final minutes = sleep?.timerMinutes.value;
+    final left = sleep?.companionRemainingSeconds.value;
+    final progress = sleep == null
+        ? controller.sessionProgress
+        : (minutes == null || minutes <= 0 || left == null
+              ? 0.0
+              : (1 - left / (minutes * 60)).clamp(0.0, 1.0));
+    final sideSize = math.max(48.0, layout.pt(40));
     final sideIcon = layout.pt(28);
-    final cornerSize = layout.pt(40);
+    final cornerSize = sideSize;
     final cornerIcon = layout.pt(24);
     final playSize = layout.pt(68);
     final playIcon = layout.pt(30);
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(layout.pt(16)),
+      borderRadius: BorderRadius.circular(layout.pt(27)),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: const Color(0x665B452B),
-            border: Border.all(color: const Color(0x66FFF4E3)),
-            borderRadius: BorderRadius.circular(layout.pt(16)),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xa03b3735), Color(0xb114202e)],
+            ),
+            borderRadius: BorderRadius.circular(layout.pt(27)),
           ),
           child: Stack(
             children: [
-              Positioned.fill(
+              const Positioned.fill(
                 child: Opacity(
-                  opacity: 0.35,
+                  opacity: 0.16,
                   child: CachedCoverImage(
                     asset:
                         'assets/images/player/backgrounds/background_player_card.png',
@@ -191,7 +202,7 @@ class _PlayerCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Padding(
+              SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(
                   layout.pt(16),
                   layout.pt(14),
@@ -216,7 +227,7 @@ class _PlayerCard extends StatelessWidget {
                     SizedBox(height: layout.pt(4)),
                     Text(
                       subtitle,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: const Color(0xDDF3E3CE),
@@ -232,50 +243,97 @@ class _PlayerCard extends StatelessWidget {
                       ),
                     ),
                     SizedBox(height: layout.pt(6)),
-                    Text(
-                      '循环白噪音 · ${controller.countdownMinutes.value} 分钟会话',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: const Color(0xDBF7E8D4),
-                        fontSize: layout.pt(12),
-                      ),
-                    ),
-                    SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 3,
-                        activeTrackColor: const Color(0xFFFDF1DA),
-                        inactiveTrackColor: const Color(0x55FAE9CC),
-                        thumbColor: const Color(0xFFFDF1DA),
-                        overlayColor: const Color(0x33FFF4E3),
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 7,
-                        ),
-                        overlayShape: const RoundSliderOverlayShape(
-                          overlayRadius: 14,
-                        ),
-                      ),
-                      child: Slider(
-                        value: progress,
-                        onChanged: (v) => controller.seekSessionFraction(v),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            _formatTime(controller.elapsedSeconds.value),
-                            style: _timeStyle(layout),
+                    if (sleep != null)
+                      IslandPress(
+                        label: '伴睡定时，${sleep.companionCountdownLabel}',
+                        onTap: () => showSleepCompanionTimerSheet(context),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 52),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.timer_outlined,
+                                color: _iconColor,
+                                size: 19,
+                              ),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  '伴睡定时',
+                                  style: TextStyle(
+                                    color: _iconColor,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  sleep.companionCountdownLabel,
+                                  style: const TextStyle(
+                                    color: _iconColor,
+                                    fontSize: 15,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                color: _iconColor,
+                                size: 19,
+                              ),
+                            ],
                           ),
-                          Text(
-                            _formatTime(totalSeconds),
-                            style: _timeStyle(layout),
-                          ),
-                        ],
+                        ),
+                      )
+                    else ...[
+                      Text(
+                        '循环白噪音 · ${controller.countdownMinutes.value} 分钟会话',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: const Color(0xDBF7E8D4),
+                          fontSize: layout.pt(12),
+                        ),
                       ),
-                    ),
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 3,
+                          activeTrackColor: const Color(0xFFFDF1DA),
+                          inactiveTrackColor: const Color(0x55FAE9CC),
+                          thumbColor: const Color(0xFFFDF1DA),
+                          overlayColor: const Color(0x33FFF4E3),
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 7,
+                          ),
+                          overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 14,
+                          ),
+                        ),
+                        child: Slider(
+                          value: progress,
+                          onChanged: (v) => controller.seekSessionFraction(v),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              _formatTime(controller.elapsedSeconds.value),
+                              style: _timeStyle(layout),
+                            ),
+                            Text(
+                              _formatTime(totalSeconds),
+                              style: _timeStyle(layout),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     SizedBox(height: layout.pt(8)),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -330,6 +388,10 @@ class _PlayerCard extends StatelessWidget {
 }
 
 void _showSettingsSheet(BuildContext context, PlayerController controller) {
+  if (controller.companion != null) {
+    showSleepCompanionTimerSheet(context);
+    return;
+  }
   const options = [15, 25, 30, 45, 60, 90];
   showModalBottomSheet<void>(
     context: context,
@@ -373,10 +435,12 @@ void _showSettingsSheet(BuildContext context, PlayerController controller) {
                           controller.setCountdownMinutes(m);
                           Navigator.of(ctx).pop();
                         },
-                        selectedColor: const Color(0xFF9D91F2),
+                        side: BorderSide.none,
+                        showCheckmark: false,
+                        selectedColor: const Color(0xFFE6F4F1),
                         labelStyle: TextStyle(
                           color: selected == m
-                              ? Colors.white
+                              ? const Color(0xff173d39)
                               : const Color(0xFFFDF1DA),
                         ),
                         backgroundColor: const Color(0xFF243044),
@@ -446,25 +510,35 @@ class _PlayButton extends StatelessWidget {
   final bool isPlaying;
   final VoidCallback onPressed;
 
-  static const _iconColor = Color(0xFFFDF1DA);
-
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: size,
-    height: size,
-    child: OutlinedButton(
-      onPressed: onPressed,
-      style: OutlinedButton.styleFrom(
-        padding: EdgeInsets.zero,
-        side: const BorderSide(color: Color(0xC9FFF3E0), width: 2),
-        shape: const CircleBorder(),
+  Widget build(BuildContext context) => IslandPress(
+    label: isPlaying ? '暂停播放' : '开始播放',
+    onTap: onPressed,
+    child: Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        color: Color(0xFFFFF5E8),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x35191F2A),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
       ),
-      child: HugeIcon(
-        icon: isPlaying
-            ? HugeIcons.strokeRoundedPause
-            : HugeIcons.strokeRoundedPlay,
-        size: iconSize,
-        color: _iconColor,
+      child: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        child: Icon(
+          isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          key: ValueKey(isPlaying),
+          size: iconSize * 1.22,
+          color: const Color(0xFF26313D),
+        ),
       ),
     ),
   );
@@ -490,19 +564,28 @@ class _FavoriteButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: '收藏',
-    child: SizedBox(
-      width: size,
-      height: size,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        onPressed: onPressed,
-        icon: favorited
-            ? Icon(Icons.favorite, size: iconSize, color: filledColor)
-            : HugeIcon(
-                icon: HugeIcons.strokeRoundedFavourite,
-                size: iconSize,
-                color: outlineColor,
-              ),
+    excludeFromSemantics: true,
+    child: IslandPress(
+      label: favorited ? '取消收藏' : '收藏',
+      selected: favorited,
+      onTap: onPressed,
+      child: SizedBox.square(
+        dimension: size,
+        child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 300),
+          switchInCurve: Curves.easeOutBack,
+          transitionBuilder: (child, animation) =>
+              ScaleTransition(scale: animation, child: child),
+          child: favorited
+              ? Icon(Icons.favorite, size: iconSize, color: filledColor)
+              : HugeIcon(
+                  icon: HugeIcons.strokeRoundedFavourite,
+                  size: iconSize,
+                  color: outlineColor,
+                ),
+        ),
       ),
     ),
   );
@@ -526,16 +609,18 @@ class _HugeIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: tooltip,
-    child: SizedBox(
-      width: size,
-      height: size,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        onPressed: onPressed ?? () {},
-        icon: HugeIcon(
-          icon: icon,
-          size: iconSize,
-          color: const Color(0xFFFDF1DA),
+    excludeFromSemantics: true,
+    child: IslandPress(
+      label: tooltip,
+      onTap: onPressed,
+      child: SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: HugeIcon(
+            icon: icon,
+            size: iconSize,
+            color: const Color(0xFFFDF1DA),
+          ),
         ),
       ),
     ),

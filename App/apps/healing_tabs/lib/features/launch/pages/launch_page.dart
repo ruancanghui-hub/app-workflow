@@ -10,6 +10,7 @@ import '../../../core/ads/app_open_ad_manager.dart';
 import '../../../core/compliance/privacy_consent.dart';
 import '../../../core/storage/key_value_store.dart';
 import '../../../core/widgets/cached_cover_image.dart';
+import '../../island/island_shell.dart';
 
 class LaunchPage extends StatefulWidget {
   const LaunchPage({super.key});
@@ -24,6 +25,9 @@ class _LaunchPageState extends State<LaunchPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(IslandShell.warmStart(context));
+    });
     unawaited(_boot());
   }
 
@@ -71,7 +75,7 @@ class _LaunchPageState extends State<LaunchPage> {
         builder: (context, constraints) {
           return Column(
             children: [
-              Expanded(
+              const Expanded(
                 flex: 82,
                 child: SizedBox.expand(
                   child: CachedCoverImage(
@@ -119,7 +123,7 @@ class _LaunchPageState extends State<LaunchPage> {
                             const Text(
                               '更好的睡眠  更轻的自己',
                               style: TextStyle(
-                                color: Color(0xFF9999A3),
+                                color: Color(0xFF64646F),
                                 fontSize: 14,
                                 letterSpacing: 5,
                               ),

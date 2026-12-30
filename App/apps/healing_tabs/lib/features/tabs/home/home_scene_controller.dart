@@ -44,17 +44,16 @@ class HomeSceneController extends GetxController {
     _syncSoundEnabledFromCoordinator();
     _restartCopyAnimation();
     _scheduleIndicatorHide();
-    _tabWorker = ever(
-      Get.find<RootShellController>().activeTab,
-      (HealingRootTab tab) {
-        if (tab == HealingRootTab.home) {
-          _refreshGreeting();
-          _syncSoundEnabledFromCoordinator();
-          _showIndicators();
-          _scheduleIndicatorHide();
-        }
-      },
-    );
+    _tabWorker = ever(Get.find<RootShellController>().activeTab, (
+      HealingRootTab tab,
+    ) {
+      if (tab == HealingRootTab.home) {
+        _refreshGreeting();
+        _syncSoundEnabledFromCoordinator();
+        _showIndicators();
+        _scheduleIndicatorHide();
+      }
+    });
     ever(soundEnabled, (_) => _refreshGreetingHint());
   }
 
@@ -156,7 +155,13 @@ class HomeSceneController extends GetxController {
   Future<void> _playCurrent() async {
     try {
       final scene = currentScene;
-      await _audio.playHomeScene(scene.id, scene.soundAsset);
+      await _audio.playHomeScene(
+        scene.id,
+        scene.soundAsset,
+        title: scene.title,
+        subtitle: '自然声景',
+        coverImageAsset: scene.backgroundAsset,
+      );
       soundEnabled.value = true;
     } catch (_) {
       soundEnabled.value = false;

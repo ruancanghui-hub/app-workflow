@@ -15,14 +15,11 @@ enum PlayerStatus { idle, loading, playing, paused, error }
 
 class PlayerController extends GetxController {
   PlayerController({
-    required SoundRepository soundRepository,
-    required SleepRepository sleepRepository,
-    required SoundAudioPlayer audioPlayer,
+    required this._soundRepository,
+    required this._sleepRepository,
+    required this._audioPlayer,
     required AppAudioCoordinator audioCoordinator,
-  })  : _soundRepository = soundRepository,
-        _sleepRepository = sleepRepository,
-        _audioPlayer = audioPlayer,
-        _audio = audioCoordinator;
+  }) : _audio = audioCoordinator;
 
   final SoundRepository _soundRepository;
   final SleepRepository _sleepRepository;
@@ -38,11 +35,13 @@ class PlayerController extends GetxController {
   final displayTitle = RxnString();
   final displaySubtitle = RxnString();
   final isFavorite = false.obs;
+
   /// 当前会话已播放秒数（相对定时器，非音轨绝对位置）。
   final elapsedSeconds = 0.obs;
   final countdownMinutes = defaultSessionMinutes.obs;
   final errorMessage = RxnString();
   final showResumeHint = false.obs;
+
   /// 仅首次加载素材时为 true；开播不转圈。
   final isBootstrapping = false.obs;
 
@@ -93,6 +92,13 @@ class PlayerController extends GetxController {
   }
 
   String _scenario = 'sleep';
+
+  /// A companion already owns a wall-clock timer that runs through pauses.
+  /// Opening its full player must not start a second 25-minute session.
+  SleepSessionController? get companion =>
+      _scenario == 'companion' && Get.isRegistered<SleepSessionController>()
+      ? Get.find<SleepSessionController>()
+      : null;
 
   @override
   void onClose() {
@@ -182,14 +188,15 @@ class PlayerController extends GetxController {
     if (next.isNegative) next = Duration.zero;
     final track = _audioPlayer.duration;
     if (track != null && track.inMilliseconds > 0) {
-      next = Duration(
-        milliseconds: next.inMilliseconds % track.inMilliseconds,
-      );
+      next = Duration(milliseconds: next.inMilliseconds % track.inMilliseconds);
     }
     await _audioPlayer.seek(next);
+    if (companion != null) return;
 
-    final sessionNext =
-        (elapsedSeconds.value + deltaSeconds).clamp(0, sessionTotalSeconds);
+    final sessionNext = (elapsedSeconds.value + deltaSeconds).clamp(
+      0,
+      sessionTotalSeconds,
+    );
     elapsedSeconds.value = sessionNext;
     _elapsedBaseSeconds = sessionNext;
     if (_playAnchor != null) {
@@ -275,10 +282,12 @@ class PlayerController extends GetxController {
 
   void _armSessionTick() {
     _sessionTick?.cancel();
+    if (companion != null) return;
     _playAnchor = DateTime.now();
     _sessionTick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_playAnchor == null) return;
-      final live = _elapsedBaseSeconds +
+      final live =
+          _elapsedBaseSeconds +
           DateTime.now().difference(_playAnchor!).inSeconds;
       elapsedSeconds.value = live.clamp(0, sessionTotalSeconds);
       if (elapsedSeconds.value >= sessionTotalSeconds) {
